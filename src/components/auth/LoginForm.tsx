@@ -182,7 +182,14 @@ export function LoginForm({ onLoginSuccess, onLoginError }: LoginFormProps) {
           </CardFooter>
         </form>
 
-        <div className="text-center pb-6">
+        <div className="text-center pb-5 px-6 space-y-2.5">
+          <a
+            href="/kommandra-portal.html"
+            download="kommandra-portal.html"
+            className="inline-flex items-center justify-center gap-1.5 w-full py-2 px-3 rounded-xl border border-pink-500/25 bg-[#0d111d]/80 hover:bg-pink-500/15 text-xs font-semibold text-pink-200 transition-colors"
+          >
+            Download Portable HTML Access File (.html)
+          </a>
           <p className="text-[11px] text-slate-400">
             Zero-leakage sovereign executive authentication
           </p>

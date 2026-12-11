@@ -92,11 +92,11 @@ export const OdysseusWorkstation: React.FC<OdysseusProps> = ({
   const [activeModule, setActiveModule] = useState<OdysseusModule>('chat');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [chatMode, setChatMode] = useState<'agent' | 'chat'>('chat');
-  const [selectedModel, setSelectedModel] = useState<'gpt-4o' | 'gemini-4-hydrogen'>('gemini-4-hydrogen');
+  const [selectedModel, setSelectedModel] = useState<'python-agent-gguf' | 'kommandara-memory-core.gguf'>('python-agent-gguf');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isAudienceDropdownOpen, setIsAudienceDropdownOpen] = useState(false);
   const [selectedAudience, setSelectedAudience] = useState<string>('Digital Kassandra');
-  const [isWebSearchEnabled, setIsWebSearchEnabled] = useState(false);
+  const [isWebSearchEnabled, setIsWebSearchEnabled] = useState(true);
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -221,7 +221,7 @@ export const OdysseusWorkstation: React.FC<OdysseusProps> = ({
           agentName: selectedAudience,
           message: textToSend,
           preferredModel: selectedModel,
-          useWebSearch: isWebSearchEnabled,
+          useMemoryRecall: isWebSearchEnabled,
           conversationHistory: messages.slice(-6).map(m => ({ role: m.role, content: m.content })),
           context: `You are Digital Kassandra (CEO Clone), directing 17 autonomous agents and profit operations. Mode: ${chatMode}.`
         })
@@ -722,15 +722,15 @@ export const OdysseusWorkstation: React.FC<OdysseusProps> = ({
                     onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
                     className="flex items-center gap-1.5 text-[11px] font-mono text-[#a0a4b2] hover:text-white px-2 py-0.5 rounded-md hover:bg-[#282a35] transition-colors cursor-pointer"
                   >
-                    <span>{selectedModel === 'gpt-4o' ? 'OpenAI GPT-4o' : 'Gemini 4 Hydrogen'}</span>
+                    <span>{selectedModel === 'kommandara-memory-core.gguf' ? 'kommandara-memory-core.gguf' : 'Python GGUF Agent'}</span>
                     <ChevronUp className="w-3 h-3 text-[#717582]" />
                   </button>
 
                   {isModelDropdownOpen && (
-                    <div className="absolute bottom-full mb-1 right-0 w-48 bg-[#18191e] border border-[#2c2f3b] rounded-xl shadow-2xl py-1 text-xs z-50">
+                    <div className="absolute bottom-full mb-1 right-0 w-56 bg-[#18191e] border border-[#2c2f3b] rounded-xl shadow-2xl py-1 text-xs z-50">
                       {[
-                        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-                        { id: 'gpt-4o', label: 'OpenAI GPT-4o' }
+                        { id: 'python-agent-gguf', label: 'Python GGUF Agent' },
+                        { id: 'kommandara-memory-core.gguf', label: 'kommandara-memory-core.gguf' }
                       ].map(m => (
                         <button
                           key={m.id}
@@ -866,17 +866,17 @@ export const OdysseusWorkstation: React.FC<OdysseusProps> = ({
             {/* Quick Status Cards */}
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-xl bg-[#1f2128] border border-[#2a2d38] space-y-1">
-                <span className="text-[10px] text-[#717582] font-semibold uppercase block">OpenAI GPT-4o</span>
+                <span className="text-[10px] text-[#717582] font-semibold uppercase block">Python GGUF Agent</span>
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white">Configured</span>
+                  <span className="font-bold text-white">Local Runtime</span>
                   <span className="w-2 h-2 rounded-full bg-emerald-500" />
                 </div>
               </div>
 
               <div className="p-3 rounded-xl bg-[#1f2128] border border-[#2a2d38] space-y-1">
-                <span className="text-[10px] text-[#717582] font-semibold uppercase block">Gemini 4 Hydrogen</span>
+                <span className="text-[10px] text-[#717582] font-semibold uppercase block">SQLite Vector Memory</span>
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-white">Server Runtime</span>
+                  <span className="font-bold text-white">Persistent DB</span>
                   <span className="w-2 h-2 rounded-full bg-emerald-500" />
                 </div>
               </div>

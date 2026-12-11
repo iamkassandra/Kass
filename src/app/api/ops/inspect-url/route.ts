@@ -1,11 +1,7 @@
 import { NextResponse } from 'next/server';
 import { withAuth, AuthenticatedRequest } from '@/middleware/auth';
 import { validateSafePublicUrl } from '@/lib/ops/ssrfGuard';
-import {
-  openAIService,
-  isGeminiConfigured,
-  isOpenAIConfigured,
-} from '@/lib/services/OpenAIService';
+import { openAIService } from '@/lib/services/OpenAIService';
 
 function extractTagContent(html: string, regex: RegExp): string {
   const m = html.match(regex);
@@ -93,7 +89,7 @@ export const POST = withAuth(async (req: AuthenticatedRequest) => {
     const hasViewportMeta = /<meta[^>]+name=["']viewport["']/i.test(html);
 
     let aiAudit: string | null = null;
-    if (runAiAudit && (isGeminiConfigured() || isOpenAIConfigured())) {
+    if (runAiAudit) {
       try {
         const strippedBody = html
           .replace(/<script[\s\S]*?<\/script>/gi, ' ')

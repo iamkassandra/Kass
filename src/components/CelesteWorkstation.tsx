@@ -57,7 +57,11 @@ import {
   Cpu,
   Flame,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Database,
+  HardDrive,
+  Upload,
+  Pin
 } from 'lucide-react';
 import { authFetch, type ServerCapabilities } from '@/lib/client/authFetch';
 
@@ -66,9 +70,11 @@ export interface CelesteProps {
   onSelectTab?: (tab: string) => void;
   onTriggerPush?: () => void;
   onTriggerZip?: () => void;
+  onTriggerHtmlExport?: () => void;
   onOpenSpawnProject?: () => void;
   isTriggeringPush?: boolean;
   isTriggeringZip?: boolean;
+  isTriggeringHtml?: boolean;
   capabilities?: ServerCapabilities | null;
   persistedNotes?: NoteItem[];
   onUpdateNotes?: (notes: NoteItem[]) => void;
@@ -93,13 +99,24 @@ export type CelesteModule =
   | 'tasks'
   | 'settings';
 
+export interface RecalledMemoryItem {
+  id: string;
+  title?: string;
+  memoryType: string;
+  content: string;
+  relevanceScore: number;
+  pinned?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
   model?: string;
+  runtimeMode?: string;
   isError?: boolean;
+  recalledMemories?: RecalledMemoryItem[];
   groundingSources?: Array<{ title: string; uri: string }>;
   actions?: Array<{ label: string; action: () => void; variant?: 'primary' | 'secondary' }>;
 }
@@ -199,8 +216,10 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
   onSelectTab,
   onTriggerPush,
   onTriggerZip,
+  onTriggerHtmlExport,
   isTriggeringPush = false,
   isTriggeringZip = false,
+  isTriggeringHtml = false,
   capabilities = null,
   persistedNotes,
   onUpdateNotes,
@@ -212,15 +231,37 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
   const [activeModule, setActiveModule] = useState<CelesteModule>('chat');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [chatMode, setChatMode] = useState<'agent' | 'chat'>('chat');
-  const [selectedModel, setSelectedModel] = useState<'gemini-4-hydrogen' | 'gpt-4o'>('gemini-4-hydrogen');
+  const [selectedModel, setSelectedModel] = useState<string>('python-agent-gguf');
   const [isModelDropdownOpen, setIsModelDropdownOpen] = useState(false);
   const [isAudienceDropdownOpen, setIsAudienceDropdownOpen] = useState(false);
   const [selectedAudience, setSelectedAudience] = useState<string>('Korban (קָרְבָּן)');
-  const [isWebSearchEnabled, setIsWebSearchEnabled] = useState(true);
+  const [useMemoryRecall, setUseMemoryRecall] = useState(true);
   const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [localCapabilities, setLocalCapabilities] = useState<ServerCapabilities | null>(capabilities);
   const [isTestingConnection, setIsTestingConnection] = useState(false);
+
+  // Local GGUF & Persistent SQLite Memory State
+  const [ggufModels, setGgufModels] = useState<any[]>([]);
+  const [activeGguf, setActiveGguf] = useState<any | null>(null);
+  const [ggufStatusMsg, setGgufStatusMsg] = useState<string | null>(null);
+  const [ggufErrorMsg, setGgufErrorMsg] = useState<string | null>(null);
+  const [isUploadingGguf, setIsUploadingGguf] = useState(false);
+  const ggufFileInputRef = useRef<HTMLInputElement>(null);
+
+  const [memoryItems, setMemoryItems] = useState<any[]>([]);
+  const [memoryStats, setMemoryStats] = useState<{
+    dbPath?: string;
+    dbSizeBytes?: number;
+    episodicCount?: number;
+    semanticCount?: number;
+    pinnedCount?: number;
+    kvCount?: number;
+  } | null>(null);
+  const [memoryQuery, setMemoryQuery] = useState('');
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [newMemoryCategory, setNewMemoryCategory] = useState<'fact' | 'rule' | 'preference' | 'goal'>('fact');
+  const [isSavingMemory, setIsSavingMemory] = useState(false);
 
   // Chat State
   const [chatInput, setChatInput] = useState('');
@@ -265,33 +306,70 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
   const [researchSources, setResearchSources] = useState<Array<{ title: string; uri: string }>>([]);
   const [researchError, setResearchError] = useState<string | null>(null);
 
-  // Compare Models State
+  // Compare Modes State (Memory-Augmented vs Stateless Local Agent)
   const [comparePrompt, setComparePrompt] = useState('Formulate a 3-step rapid go-to-market plan to convert cold B2B prospects into $500/mo retainer clients within 48 hours.');
   const [isComparing, setIsComparing] = useState(false);
   const [compareResults, setCompareResults] = useState<{
-    gemini?: { text?: string; error?: string; latencyMs?: number };
-    gpt4o?: { text?: string; error?: string; latencyMs?: number };
+    withMemory?: { text?: string; error?: string; latencyMs?: number; recalledCount?: number };
+    stateless?: { text?: string; error?: string; latencyMs?: number; recalledCount?: number };
   } | null>(null);
+
+  const loadMemoryVault = async (searchText = memoryQuery) => {
+    try {
+      const qs = searchText.trim() ? `?search=${encodeURIComponent(searchText.trim())}` : '';
+      const res = await authFetch(`/api/agents/memory${qs}`);
+      const data = await res.json();
+      if (data?.success) {
+        setMemoryItems(Array.isArray(data.memories) ? data.memories : []);
+        if (data.stats) setMemoryStats(data.stats);
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
+  const loadGgufModels = async () => {
+    try {
+      const res = await authFetch('/api/agents/gguf');
+      const data = await res.json();
+      if (data?.success) {
+        setGgufModels(Array.isArray(data.models) ? data.models : []);
+        setActiveGguf(data.activeGguf || null);
+        if (data.activeGguf?.filename) {
+          setSelectedModel(data.activeGguf.filename);
+        }
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
 
   useEffect(() => {
     if (capabilities) {
       setLocalCapabilities(capabilities);
-      if (!capabilities.geminiConfigured && capabilities.openaiConfigured) {
-        setSelectedModel('gpt-4o');
+      if (capabilities.ggufModels) setGgufModels(capabilities.ggufModels);
+      if (capabilities.activeGguf) {
+        setActiveGguf(capabilities.activeGguf);
+        if (capabilities.activeGguf.filename) {
+          setSelectedModel(capabilities.activeGguf.filename);
+        }
       }
+      if (capabilities.memoryStats) setMemoryStats(capabilities.memoryStats);
     } else {
       authFetch('/api/ops/status')
         .then(r => (r.ok ? r.json() : null))
         .then(data => {
           if (data?.success) {
             setLocalCapabilities(data);
-            if (!data.geminiConfigured && data.openaiConfigured) {
-              setSelectedModel('gpt-4o');
-            }
+            if (data.ggufModels) setGgufModels(data.ggufModels);
+            if (data.activeGguf) setActiveGguf(data.activeGguf);
+            if (data.memoryStats) setMemoryStats(data.memoryStats);
           }
         })
         .catch(() => {});
     }
+    loadMemoryVault('');
+    loadGgufModels();
   }, [capabilities]);
 
   useEffect(() => {
@@ -317,11 +395,148 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
       const data = await res.json();
       if (data?.success) {
         setLocalCapabilities(data);
+        if (data.ggufModels) setGgufModels(data.ggufModels);
+        if (data.activeGguf) setActiveGguf(data.activeGguf);
+        if (data.memoryStats) setMemoryStats(data.memoryStats);
       }
     } catch {
       // Keep previous capability state
     } finally {
       setIsTestingConnection(false);
+    }
+  };
+
+  const handleAddPinnedMemory = async () => {
+    if (!newMemoryText.trim() || isSavingMemory) return;
+    setIsSavingMemory(true);
+    try {
+      const res = await authFetch('/api/agents/memory', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newMemoryText.trim().slice(0, 64),
+          content: newMemoryText.trim(),
+          memoryType: newMemoryCategory,
+          pinned: true,
+          agentScope: selectedAudience,
+          importance: 0.96,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        setNewMemoryText('');
+        await loadMemoryVault(memoryQuery);
+        handleRefreshServerStatus(false);
+      }
+    } finally {
+      setIsSavingMemory(false);
+    }
+  };
+
+  const handleDeleteMemory = async (id: string) => {
+    const res = await authFetch(`/api/agents/memory?id=${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      await loadMemoryVault(memoryQuery);
+      handleRefreshServerStatus(false);
+    }
+  };
+
+  const handleClearEpisodicMemory = async () => {
+    const res = await authFetch('/api/agents/memory?clearEpisodes=true', {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      await loadMemoryVault(memoryQuery);
+      handleRefreshServerStatus(false);
+    }
+  };
+
+  const handleSelectGguf = async (filename: string) => {
+    setGgufErrorMsg(null);
+    setGgufStatusMsg(null);
+    try {
+      const res = await authFetch('/api/agents/gguf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'select', filename }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setGgufErrorMsg(data?.error || 'Failed to activate GGUF model.');
+        return;
+      }
+      setActiveGguf(data.activeGguf || null);
+      if (Array.isArray(data.models)) setGgufModels(data.models);
+      setSelectedModel(data.activeGguf?.filename || filename);
+      setGgufStatusMsg(`Activated local GGUF model: ${data.activeGguf?.filename || filename}`);
+      await loadGgufModels();
+      handleRefreshServerStatus(false);
+    } catch (e: any) {
+      setGgufErrorMsg(e?.message || 'Failed to switch GGUF model.');
+    }
+  };
+
+  const handleCreateStarterGguf = async () => {
+    setGgufErrorMsg(null);
+    setGgufStatusMsg(null);
+    try {
+      const res = await authFetch('/api/agents/gguf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create_starter', filename: 'kommandara-memory-core.gguf' }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        if (data.activeGguf) {
+          setActiveGguf(data.activeGguf);
+          if (data.activeGguf.filename) setSelectedModel(data.activeGguf.filename);
+        }
+        if (Array.isArray(data.models)) setGgufModels(data.models);
+        setGgufStatusMsg('Generated & registered local starter GGUF v3 core artifact.');
+        await loadGgufModels();
+        handleRefreshServerStatus(false);
+      } else {
+        setGgufErrorMsg(data?.error || 'Failed to create starter GGUF.');
+      }
+    } catch (e: any) {
+      setGgufErrorMsg(e?.message || 'Failed to create starter GGUF.');
+    }
+  };
+
+  const handleUploadGgufFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingGguf(true);
+    setGgufErrorMsg(null);
+    setGgufStatusMsg(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await authFetch('/api/agents/gguf', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.success) {
+        setGgufErrorMsg(data?.error || 'Invalid GGUF upload.');
+        return;
+      }
+      setActiveGguf(data.activeGguf || null);
+      if (Array.isArray(data.models)) setGgufModels(data.models);
+      const activatedName = data.activeGguf?.filename;
+      if (activatedName) {
+        setSelectedModel(activatedName);
+        setGgufStatusMsg(`Uploaded & activated GGUF binary: ${activatedName}`);
+      }
+      await loadGgufModels();
+      handleRefreshServerStatus(false);
+    } catch (err: any) {
+      setGgufErrorMsg(err?.message || 'Failed to upload GGUF model.');
+    } finally {
+      setIsUploadingGguf(false);
+      e.target.value = '';
     }
   };
 
@@ -441,6 +656,28 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
       return;
     }
 
+    if (textToSend.startsWith('/html')) {
+      setChatInput('');
+      if (onTriggerHtmlExport) onTriggerHtmlExport();
+      setMessages(prev => [
+        ...prev,
+        {
+          id: `cmd-${Date.now()}`,
+          role: 'user',
+          content: '/html',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        },
+        {
+          id: `resp-${Date.now()}`,
+          role: 'assistant',
+          content: 'Packaging a standalone downloadable kommandra-portal.html file with your live server links and workspace snapshot.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          model: 'KOMMANDRA Portable'
+        }
+      ]);
+      return;
+    }
+
     if (textToSend.startsWith('/mine')) {
       setChatInput('');
       if (onSelectTab) onSelectTab('scrap-miner');
@@ -485,13 +722,13 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
           agentRole: chatMode === 'agent' ? 'executive' : 'assistant',
           agentName: selectedAudience,
           preferredModel: selectedModel,
-          useWebSearch: isWebSearchEnabled,
+          useMemoryRecall,
           message: textToSend,
           conversationHistory: messages
             .filter(m => !m.isError)
             .slice(-8)
             .map(m => ({ role: m.role, content: m.content })),
-          context: `You are KOMMANDRA / Korban (קָרְבָּן), executive AI co-partner for Kassandra. Provide sharp, accurate, actionable strategy, code, and revenue execution steps. Never invent fake URLs or claim external side-effects you did not run. Mode: ${chatMode}.`
+          context: `You are KOMMANDRA / Korban (קָרְבָּן), local Python + GGUF autonomous co-partner for Kassandra backed by persistent SQLite vector memory. Provide sharp, accurate, actionable strategy, code, and revenue execution steps. Mode: ${chatMode}.`
         })
       });
 
@@ -503,12 +740,19 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
             id: `err-${Date.now()}`,
             role: 'assistant',
             isError: true,
-            content: data?.error || `AI request failed (${response.status}). Check /setup for server provider configuration.`,
+            content: data?.error || `Local Python agent request failed (${response.status}). Check /setup for GGUF & SQLite status.`,
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             model: 'System Error'
           }
         ]);
         return;
+      }
+
+      if (data.memoryStats) {
+        setMemoryStats(data.memoryStats);
+      }
+      if (textToSend.toLowerCase().startsWith('remember')) {
+        loadMemoryVault(memoryQuery);
       }
 
       setMessages(prev => [
@@ -517,13 +761,15 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
           id: `resp-${Date.now()}`,
           role: 'assistant',
           content: data.reply || data.text,
+          recalledMemories: Array.isArray(data.recalledMemories) ? data.recalledMemories : undefined,
+          runtimeMode: data.runtimeMode,
           groundingSources: Array.isArray(data.groundingSources) ? data.groundingSources : undefined,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           model: data.model || selectedModel
         }
       ]);
     } catch (err: any) {
-      console.error('Error communicating with KOMMANDRA:', err);
+      console.error('Error communicating with local Python GGUF agent:', err);
       setMessages(prev => [
         ...prev,
         {
@@ -540,7 +786,7 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
     }
   };
 
-  // Run Deep Research with Live Google Search Grounding
+  // Run Deep Research via Local Python GGUF + Persistent Memory
   const handleRunDeepResearch = async () => {
     if (!researchTopic.trim() || isResearching) return;
     setIsResearching(true);
@@ -554,11 +800,11 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agentRole: 'executive',
-          agentName: 'KOMMANDRA Deep Research Agent',
+          agentName: 'KOMMANDRA Local Research Agent',
           preferredModel: selectedModel,
-          useWebSearch: true,
-          message: `Conduct a rigorous, real-world market intelligence dossier on: "${researchTopic}". Include: 1. Executive Summary & Market Demand Signals, 2. Competitor Weaknesses & Pricing Gaps, 3. Exact 48-Hour Execution Blueprint, 4. High-Margin Monetization Strategy ($500-$5,000/mo). Only cite real facts and grounded sources.`,
-          context: 'Deep Research Agent with Google Search grounding. Produce a crisp, actionable market intelligence dossier.'
+          useMemoryRecall: true,
+          message: `Conduct a rigorous operational dossier on: "${researchTopic}". Include: 1. Executive Summary & Demand Signals, 2. Offer Positioning & Pricing Gaps, 3. Exact 48-Hour Execution Blueprint, 4. High-Margin Monetization Strategy ($500-$5,000/mo).`,
+          context: 'Local Python GGUF Research Agent grounded in persistent SQLite semantic memory.'
         })
       });
       const data = await res.json();
@@ -577,24 +823,26 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
     }
   };
 
-  // Run Live Model Comparison (Gemini 4 Hydrogen vs OpenAI GPT-4o)
+  // Run Live Comparison (Memory-Augmented GGUF Agent vs Stateless Pass)
   const handleRunCompare = async () => {
     if (!comparePrompt.trim() || isComparing) return;
     setIsComparing(true);
     setCompareResults(null);
 
-    const runOne = async (model: 'gemini-4-hydrogen' | 'gpt-4o') => {
+    const runOne = async (withMemory: boolean) => {
       const started = Date.now();
       try {
         const res = await authFetch('/api/agents/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            agentName: model === 'gemini-4-hydrogen' ? 'Gemini 4 Hydrogen' : 'GPT-4o',
-            preferredModel: model,
-            useWebSearch: false,
+            agentName: withMemory ? 'Python GGUF + SQLite Memory' : 'Python GGUF Stateless',
+            preferredModel: selectedModel,
+            useMemoryRecall: withMemory,
             message: comparePrompt,
-            context: `Live model comparison benchmark using ${model}. Keep output tactical and concise.`
+            context: withMemory
+              ? 'Benchmark with semantic SQLite memory recall enabled.'
+              : 'Benchmark without persistent memory recall.'
           })
         });
         const data = await res.json();
@@ -602,20 +850,24 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
         if (!res.ok || !data?.success) {
           return { error: data?.error || `HTTP ${res.status}`, latencyMs };
         }
-        return { text: data.reply || data.text, latencyMs };
+        return {
+          text: data.reply || data.text,
+          latencyMs,
+          recalledCount: Array.isArray(data.recalledMemories) ? data.recalledMemories.length : 0,
+        };
       } catch (e: any) {
         return { error: e?.message || 'Request failed', latencyMs: Date.now() - started };
       }
     };
 
     try {
-      const [geminiRes, gptRes] = await Promise.all([
-        runOne('gemini-4-hydrogen'),
-        runOne('gpt-4o')
+      const [memRes, rawRes] = await Promise.all([
+        runOne(true),
+        runOne(false)
       ]);
       setCompareResults({
-        gemini: geminiRes,
-        gpt4o: gptRes
+        withMemory: memRes,
+        stateless: rawRes
       });
     } finally {
       setIsComparing(false);
@@ -1167,10 +1419,30 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                         {msg.content}
                       </div>
 
+                      {msg.recalledMemories && msg.recalledMemories.length > 0 && (
+                        <div className="pt-2 border-t border-slate-800/80 space-y-1">
+                          <span className="text-[10px] font-semibold text-pink-300 uppercase tracking-wider block">
+                            Persistent SQLite Memory Recall ({msg.recalledMemories.length})
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.recalledMemories.map((mem, idx) => (
+                              <span
+                                key={mem.id || idx}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-pink-500/10 border border-pink-400/25 text-[10px] text-pink-100 max-w-[280px] truncate"
+                                title={mem.content}
+                              >
+                                <Database className="w-2.5 h-2.5 shrink-0 text-pink-300" />
+                                <span className="truncate">[{mem.memoryType}] {mem.title || mem.content}</span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {msg.groundingSources && msg.groundingSources.length > 0 && (
                         <div className="pt-2 border-t border-slate-800/80 space-y-1">
                           <span className="text-[10px] font-semibold text-sky-300 uppercase tracking-wider block">
-                            Verified Google Search Sources
+                            Context Sources
                           </span>
                           <div className="flex flex-wrap gap-1.5">
                             {msg.groundingSources.map((src, idx) => (
@@ -1198,7 +1470,7 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                       <Loader2 className="w-4 h-4 animate-spin" />
                     </div>
                     <div className="p-3.5 rounded-2xl bg-[#121727]/90 border border-slate-700/80 text-xs text-pink-200 flex items-center gap-2">
-                      <span>Executing live directive via {selectedModel === 'gpt-4o' ? 'OpenAI GPT-4o' : 'Gemini 4 Hydrogen'}...</span>
+                      <span>Executing locally via Python GGUF Agent ({activeGguf?.filename || selectedModel})...</span>
                     </div>
                   </div>
                 )}
@@ -1214,7 +1486,7 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                 <div className="flex items-center justify-between text-xs text-slate-400 px-1">
                   <span className="text-[11px] font-mono text-pink-300/80 flex items-center gap-1.5">
                     <Sparkles className="w-3 h-3 text-pink-400" />
-                    <span>{selectedAudience} • {chatMode === 'agent' ? 'Autonomous Action Mode' : 'Direct Conversation'}</span>
+                    <span>{selectedAudience} • {chatMode === 'agent' ? 'Autonomous Action Mode' : 'Local Python + SQLite Memory'}</span>
                   </span>
 
                   <div className="relative">
@@ -1222,29 +1494,41 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                       onClick={() => setIsModelDropdownOpen(!isModelDropdownOpen)}
                       className="flex items-center gap-1.5 text-[11px] font-mono text-slate-300 hover:text-pink-200 px-2 py-0.5 rounded-lg bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 transition-colors cursor-pointer"
                     >
-                      <span>{selectedModel === 'gpt-4o' ? 'OpenAI GPT-4o' : 'Gemini 4 Hydrogen'}</span>
+                      <span>{activeGguf?.filename || selectedModel || 'Python GGUF Agent'}</span>
                       <ChevronUp className="w-3 h-3 text-pink-300" />
                     </button>
 
                     {isModelDropdownOpen && (
-                      <div className="absolute bottom-full mb-1.5 right-0 w-52 bg-[#111626] border border-pink-500/25 rounded-2xl shadow-2xl py-1.5 text-xs z-50 backdrop-blur-md">
-                        {[
-                          { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Live)' },
-                          { id: 'gpt-4o', label: 'OpenAI GPT-4o (Live)' }
-                        ].map(m => (
+                      <div className="absolute bottom-full mb-1.5 right-0 w-64 bg-[#111626] border border-pink-500/25 rounded-2xl shadow-2xl py-1.5 text-xs z-50 backdrop-blur-md">
+                        {ggufModels.length > 0 ? (
+                          ggufModels.map(m => (
+                            <button
+                              key={m.filename}
+                              onClick={() => {
+                                handleSelectGguf(m.filename);
+                                setIsModelDropdownOpen(false);
+                              }}
+                              className={`w-full text-left px-3 py-1.5 hover:bg-pink-500/15 text-xs transition-colors cursor-pointer flex items-center justify-between ${
+                                activeGguf?.filename === m.filename || selectedModel === m.filename
+                                  ? 'text-pink-300 font-semibold bg-pink-500/10'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              <span className="truncate">{m.filename}</span>
+                              <span className="text-[10px] font-mono text-slate-400">v{m.version}</span>
+                            </button>
+                          ))
+                        ) : (
                           <button
-                            key={m.id}
                             onClick={() => {
-                              setSelectedModel(m.id as 'gemini-4-hydrogen' | 'gpt-4o');
+                              setSelectedModel('python-agent-gguf');
                               setIsModelDropdownOpen(false);
                             }}
-                            className={`w-full text-left px-3 py-1.5 hover:bg-pink-500/15 text-xs transition-colors cursor-pointer ${
-                              selectedModel === m.id ? 'text-pink-300 font-semibold bg-pink-500/10' : 'text-slate-300'
-                            }`}
+                            className="w-full text-left px-3 py-1.5 text-pink-300 font-semibold bg-pink-500/10 text-xs"
                           >
-                            {m.label}
+                            Python GGUF Agent (Local)
                           </button>
-                        ))}
+                        )}
                       </div>
                     )}
                   </div>
@@ -1262,7 +1546,7 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                     }
                   }}
                   rows={1}
-                  placeholder={`Command ${selectedAudience} or enter slash command (/setup, /push, /mine, /forecast)...`}
+                  placeholder={`Ask ${selectedAudience}, start with "Remember ..." to pin to SQLite memory, or run /setup, /push, /mine, /forecast...`}
                   className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none leading-relaxed font-mono px-1 py-1"
                 />
 
@@ -1273,22 +1557,22 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                     <button
                       onClick={() => setIsSetupModalOpen(true)}
                       className="p-1.5 rounded-lg text-slate-400 hover:text-pink-200 hover:bg-slate-800/80 transition-colors cursor-pointer"
-                      title="Configuration & Keys"
+                      title="Python GGUF & Memory Setup"
                     >
                       <Wrench className="w-3.5 h-3.5" />
                     </button>
 
                     <button
-                      onClick={() => setIsWebSearchEnabled(!isWebSearchEnabled)}
+                      onClick={() => setUseMemoryRecall(!useMemoryRecall)}
                       className={`p-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1 text-[11px] ${
-                        isWebSearchEnabled
+                        useMemoryRecall
                           ? 'text-pink-200 bg-pink-500/20 border border-pink-400/40'
                           : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/80'
                       }`}
-                      title="Toggle Deep Web Crawler"
+                      title="Toggle Persistent SQLite Memory Recall"
                     >
-                      <Search className="w-3.5 h-3.5" />
-                      <span className="text-[10px]">Grounding</span>
+                      <Database className="w-3.5 h-3.5" />
+                      <span className="text-[10px]">Memory ({memoryStats?.semanticCount ?? 0})</span>
                     </button>
                   </div>
 
@@ -1679,14 +1963,26 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   Packs full source tree into encrypted snapshot and emails direct download link.
                 </p>
-                <button
-                  onClick={onTriggerZip}
-                  disabled={isTriggeringZip}
-                  className="w-full py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {isTriggeringZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
-                  <span>Dispatch Zip Archive</span>
-                </button>
+                <div className="flex flex-col gap-2">
+                  <button
+                    onClick={onTriggerZip}
+                    disabled={isTriggeringZip}
+                    className="w-full py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/30 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    {isTriggeringZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
+                    <span>Download .ZIP Archive</span>
+                  </button>
+                  {onTriggerHtmlExport && (
+                    <button
+                      onClick={onTriggerHtmlExport}
+                      disabled={isTriggeringHtml}
+                      className="w-full py-2 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 text-pink-200 border border-pink-400/30 text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-2"
+                    >
+                      {isTriggeringHtml ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileCode className="w-3.5 h-3.5" />}
+                      <span>Download Portable .HTML</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Tool 3: Scrap Miner Launcher */}
@@ -1742,47 +2038,45 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
           </div>
         )}
 
-        {/* BRAIN / MOAT COUNCIL MODULE */}
+        {/* BRAIN / PYTHON GGUF + MEMORY VAULT MODULE */}
         {activeModule === 'brain' && (
-          <div className="flex-1 overflow-y-auto p-6 max-w-4xl w-full mx-auto space-y-6">
-            <div className="border-b border-pink-500/15 pb-4 flex items-center justify-between">
+          <div className="flex-1 overflow-y-auto p-6 max-w-5xl w-full mx-auto space-y-6">
+            <div className="border-b border-pink-500/15 pb-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-xl font-semibold text-slate-100 flex items-center gap-2">
                   <Brain className="w-5 h-5 text-pink-300" />
-                  <span>Autonomous AI Engine & Moat Readiness</span>
+                  <span>Local Python GGUF Engine & Persistent Memory Vault</span>
                 </h2>
-                <p className="text-xs text-slate-400">Live capability telemetry for Gemini 4 Hydrogen, OpenAI GPT-4o, Stripe, GitHub, and Resend</p>
+                <p className="text-xs text-slate-400">
+                  100% sovereign in-container Python agent with GGUF v2/v3 inspection and SQLite vector memory (zero third-party LLM calls)
+                </p>
               </div>
-              <div className={`px-3 py-1 rounded-full border text-xs font-semibold ${
-                localCapabilities?.aiConfigured
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                  : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
-              }`}>
-                {localCapabilities?.aiConfigured ? `Active: ${localCapabilities.activeModel}` : 'AI Keys Required'}
+              <div className="px-3 py-1 rounded-full border text-xs font-semibold bg-emerald-500/10 border-emerald-500/30 text-emerald-300">
+                {localCapabilities?.pythonVersion ? `Python ${localCapabilities.pythonVersion}` : 'Python Local Runtime'} · {activeGguf?.filename || 'GGUF Ready'}
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="p-4 rounded-2xl bg-[#121727]/90 border border-slate-800 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-pink-300 uppercase">Gemini 4 Hydrogen</span>
-                  <span className={`text-[10px] font-semibold ${localCapabilities?.geminiConfigured ? 'text-emerald-300' : 'text-amber-300'}`}>
-                    {localCapabilities?.geminiConfigured ? 'Live + Grounding' : 'Not Configured'}
+                  <span className="text-[10px] font-bold text-pink-300 uppercase">Python GGUF Core</span>
+                  <span className="text-[10px] font-semibold text-emerald-300">
+                    {activeGguf ? `GGUF v${activeGguf.version}` : 'Local Engine'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                  Powers Google Search-grounded market research, 12h profit forecasting, outbound prospecting, and fast agent chat.
+                  Active model: <strong className="text-pink-200">{activeGguf?.filename || 'kommandara-memory-core.gguf'}</strong> ({activeGguf?.architecture || 'kommandara-cognitive'}, {activeGguf?.tensorCount ?? 0} tensors).
                 </p>
               </div>
               <div className="p-4 rounded-2xl bg-[#121727]/90 border border-slate-800 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-sky-300 uppercase">OpenAI GPT-4o</span>
-                  <span className={`text-[10px] font-semibold ${localCapabilities?.openaiConfigured ? 'text-emerald-300' : 'text-slate-400'}`}>
-                    {localCapabilities?.openaiConfigured ? 'Live Ready' : 'Optional / Not Set'}
+                  <span className="text-[10px] font-bold text-sky-300 uppercase">SQLite Vector Memory</span>
+                  <span className="text-[10px] font-semibold text-emerald-300">
+                    {memoryStats?.semanticCount ?? 0} facts · {memoryStats?.episodicCount ?? 0} turns
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                  Side-by-side structured deliberation, architecture planning, and JSON deliverable generation.
+                  Persistent multi-tier recall saved in <code className="text-sky-200">data/agent_memory.db</code> ({Math.round((memoryStats?.dbSizeBytes || 0) / 1024)} KB).
                 </p>
               </div>
               <div className="p-4 rounded-2xl bg-[#121727]/90 border border-slate-800 space-y-2">
@@ -1793,21 +2087,212 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed font-sans">
-                  Connects live Stripe Payment Link minting, Resend outbound email, Git repo verification, and PKZIP snapshots.
+                  Stripe Payment Links, Resend email dispatch, Git repo checks, and PKZIP snapshots stay connected.
                 </p>
               </div>
             </div>
 
-            <div className="p-5 rounded-2xl bg-[#121727]/90 border border-pink-500/30 space-y-3">
-              <h3 className="font-bold text-sm text-pink-200">Launch Real-Time Multi-Perspective Border Triage</h3>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Evaluate inbound client inquiries, contracts, or system escalations using live AI triage in the Border Moat Council tab.
-              </p>
+            {/* GGUF Model Registry & Binary Uploader */}
+            <div className="p-5 rounded-2xl bg-[#121727]/90 border border-pink-500/25 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-sm text-pink-200 flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-pink-300" />
+                    <span>GGUF Model Files (`models/`)</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Upload or switch local `.gguf` files. Detected external runtimes (`llama_cpp` / `llama-cli` / `llama-server`) accelerate automatically when installed.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={ggufFileInputRef}
+                    type="file"
+                    accept=".gguf"
+                    onChange={handleUploadGgufFile}
+                    className="hidden"
+                  />
+                  <button
+                    onClick={handleCreateStarterGguf}
+                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                  >
+                    Create Starter GGUF
+                  </button>
+                  <button
+                    onClick={() => ggufFileInputRef.current?.click()}
+                    disabled={isUploadingGguf}
+                    className="px-3.5 py-1.5 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 border border-pink-400/35 text-pink-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isUploadingGguf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                    <span>Upload .GGUF</span>
+                  </button>
+                </div>
+              </div>
+
+              {ggufStatusMsg && (
+                <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-200 text-xs">
+                  {ggufStatusMsg}
+                </div>
+              )}
+              {ggufErrorMsg && (
+                <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/30 text-rose-200 text-xs">
+                  {ggufErrorMsg}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {ggufModels.map((m) => {
+                  const isActive = activeGguf?.filename === m.filename;
+                  return (
+                    <div
+                      key={m.filename}
+                      className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+                        isActive ? 'bg-pink-500/10 border-pink-400/40' : 'bg-[#0d1220] border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-slate-100 truncate">{m.filename}</span>
+                        <button
+                          onClick={() => handleSelectGguf(m.filename)}
+                          className={`px-2.5 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer ${
+                            isActive
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                              : 'bg-slate-800 text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {isActive ? 'Active' : 'Activate'}
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        GGUF v{m.version} · arch={m.architecture || 'unknown'} · ctx={m.contextLength ?? 'n/a'} · {m.tensorCount} tensors · {Math.max(1, Math.round((m.sizeBytes || 0) / 1024))} KB
+                      </div>
+                      {m.sha256Prefix && (
+                        <div className="text-[10px] text-slate-500 font-mono">
+                          SHA-256: {m.sha256Prefix}...
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Persistent SQLite Memory Vault */}
+            <div className="p-5 rounded-2xl bg-[#121727]/90 border border-sky-500/25 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-sm text-sky-200 flex items-center gap-2">
+                    <Database className="w-4 h-4 text-sky-300" />
+                    <span>Persistent SQLite Memory Vault</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    Facts, rules, preferences, and goals remembered across sessions using hybrid token &amp; trigram vector similarity
+                  </p>
+                </div>
+                <button
+                  onClick={handleClearEpisodicMemory}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-200 border border-slate-700 text-[11px] font-semibold cursor-pointer"
+                >
+                  Clear Episodic Turns
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={newMemoryCategory}
+                  onChange={(e) => setNewMemoryCategory(e.target.value as any)}
+                  className="bg-[#0d1220] border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-200"
+                >
+                  <option value="fact">Fact</option>
+                  <option value="rule">Rule</option>
+                  <option value="preference">Preference</option>
+                  <option value="goal">Goal</option>
+                </select>
+                <input
+                  type="text"
+                  value={newMemoryText}
+                  onChange={(e) => setNewMemoryText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddPinnedMemory();
+                  }}
+                  placeholder="Pin a persistent fact, rule, pricing target, or preference..."
+                  className="flex-1 min-w-[220px] bg-[#0d1220] border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+                />
+                <button
+                  onClick={handleAddPinnedMemory}
+                  disabled={isSavingMemory || !newMemoryText.trim()}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-pink-400 to-sky-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <Pin className="w-3.5 h-3.5" />
+                  <span>{isSavingMemory ? 'Pinning...' : 'Pin Memory'}</span>
+                </button>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={memoryQuery}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    setMemoryQuery(q);
+                    loadMemoryVault(q);
+                  }}
+                  placeholder="Semantic search across stored memories..."
+                  className="flex-1 bg-[#0d1220] border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-pink-400"
+                />
+              </div>
+
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {memoryItems.length === 0 ? (
+                  <div className="text-xs text-slate-500 p-4 text-center">No matching persistent memories found.</div>
+                ) : (
+                  memoryItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-3 rounded-xl bg-[#0d1220] border border-slate-800 flex items-start justify-between gap-3 text-xs"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-200 text-[10px] font-mono uppercase">
+                            {item.memory_type || 'fact'}
+                          </span>
+                          {Boolean(item.pinned) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-semibold">
+                              Pinned
+                            </span>
+                          )}
+                          <span className="text-[10px] text-slate-500 font-mono">
+                            {item.agent_scope || 'global'} · {Math.round((item.importance ?? 0.75) * 100)}%
+                          </span>
+                        </div>
+                        {item.title && <p className="text-slate-100 font-semibold leading-snug">{item.title}</p>}
+                        <p className="text-slate-300 leading-relaxed">{item.content}</p>
+                      </div>
+                      <button
+                        onClick={() => handleDeleteMemory(item.id)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                        title="Delete memory"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="p-5 rounded-2xl bg-[#121727]/90 border border-pink-500/30 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-sm text-pink-200">Launch Real-Time Border Moat Triage</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Evaluate inbound leads or escalations locally via the Python GGUF council.
+                </p>
+              </div>
               <button
                 onClick={() => onSelectTab && onSelectTab('border-council')}
                 className="px-4 py-2 rounded-xl bg-gradient-to-r from-pink-400 to-rose-400 text-slate-950 font-bold text-xs hover:from-pink-300 hover:to-rose-300 transition-all cursor-pointer shadow-md"
               >
-                Open Live Border Moat Council
+                Open Border Moat Council
               </button>
             </div>
           </div>
@@ -1862,9 +2347,11 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
             <div className="border-b border-pink-500/15 pb-4">
               <h2 className="text-xl font-semibold text-slate-100 flex items-center gap-2">
                 <GitCompare className="w-5 h-5 text-pink-300" />
-                <span>Live Multi-Model Benchmark Sandbox</span>
+                <span>Local Python Agent Memory Ablation Sandbox</span>
               </h2>
-              <p className="text-xs text-slate-400">Execute the same tactical prompt live side-by-side across Gemini 4 Hydrogen and OpenAI GPT-4o</p>
+              <p className="text-xs text-slate-400">
+                Compare responses side-by-side between Persistent SQLite Memory Recall vs Stateless GGUF Execution
+              </p>
             </div>
 
             <div className="space-y-3">
@@ -1881,7 +2368,7 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                 className="px-4 py-2 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 text-pink-200 border border-pink-400/30 text-xs font-semibold flex items-center gap-2 cursor-pointer"
               >
                 {isComparing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5 text-pink-300" />}
-                <span>Run Live Benchmark Comparison</span>
+                <span>Run Memory vs Stateless Comparison</span>
               </button>
             </div>
 
@@ -1889,33 +2376,35 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div className="p-4 rounded-2xl bg-[#121727]/90 border border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-xs text-amber-300">Gemini 4 Hydrogen</span>
-                    {compareResults.gemini?.latencyMs !== undefined && (
-                      <span className="text-[10px] font-mono text-slate-400">{compareResults.gemini.latencyMs}ms</span>
+                    <span className="font-bold text-xs text-pink-300">
+                      Python GGUF + SQLite Memory ({compareResults.withMemory?.recalledCount ?? 0} recalled)
+                    </span>
+                    {compareResults.withMemory?.latencyMs !== undefined && (
+                      <span className="text-[10px] font-mono text-slate-400">{compareResults.withMemory.latencyMs}ms</span>
                     )}
                   </div>
-                  {compareResults.gemini?.error ? (
+                  {compareResults.withMemory?.error ? (
                     <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-400/25 p-2.5 rounded-xl">
-                      {compareResults.gemini.error}
+                      {compareResults.withMemory.error}
                     </div>
                   ) : (
-                    <div className="whitespace-pre-wrap text-[11px] text-slate-300 font-sans leading-relaxed">{compareResults.gemini?.text}</div>
+                    <div className="whitespace-pre-wrap text-[11px] text-slate-300 font-sans leading-relaxed">{compareResults.withMemory?.text}</div>
                   )}
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[#121727]/90 border border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-xs text-pink-300">OpenAI GPT-4o</span>
-                    {compareResults.gpt4o?.latencyMs !== undefined && (
-                      <span className="text-[10px] font-mono text-slate-400">{compareResults.gpt4o.latencyMs}ms</span>
+                    <span className="font-bold text-xs text-sky-300">Python GGUF Stateless</span>
+                    {compareResults.stateless?.latencyMs !== undefined && (
+                      <span className="text-[10px] font-mono text-slate-400">{compareResults.stateless.latencyMs}ms</span>
                     )}
                   </div>
-                  {compareResults.gpt4o?.error ? (
+                  {compareResults.stateless?.error ? (
                     <div className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-400/25 p-2.5 rounded-xl">
-                      {compareResults.gpt4o.error}
+                      {compareResults.stateless.error}
                     </div>
                   ) : (
-                    <div className="whitespace-pre-wrap text-[11px] text-slate-300 font-sans leading-relaxed">{compareResults.gpt4o?.text}</div>
+                    <div className="whitespace-pre-wrap text-[11px] text-slate-300 font-sans leading-relaxed">{compareResults.stateless?.text}</div>
                   )}
                 </div>
               </div>
@@ -1992,9 +2481,9 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
             <div className="border-b border-pink-500/15 pb-4">
               <h2 className="text-xl font-semibold text-slate-100 flex items-center gap-2">
                 <Microscope className="w-5 h-5 text-pink-300" />
-                <span>Autonomous Deep Research Engine</span>
+                <span>Autonomous Local Dossier & Memory Research</span>
               </h2>
-              <p className="text-xs text-slate-400">Generate market intelligence dossiers grounded with live Google Search citations</p>
+              <p className="text-xs text-slate-400">Generate strategic dossiers synthesized locally via the Python GGUF Agent &amp; persistent SQLite memory</p>
             </div>
 
             <div className="flex gap-2">
@@ -2358,42 +2847,42 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
             {/* Live Server Status Grid */}
             <div className="grid grid-cols-2 gap-3">
               <div className="p-3 rounded-xl bg-[#0d1220] border border-slate-800 space-y-1">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Gemini 4 Hydrogen</span>
+                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Python Agent Runtime</span>
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-100">
-                    {localCapabilities?.geminiConfigured ? 'Configured' : 'Missing GEMINI_API_KEY'}
+                    {localCapabilities?.pythonAgentReady ? `Python ${localCapabilities.pythonVersion || '3.11'} Ready` : 'Checking...'}
                   </span>
-                  <span className={`w-2 h-2 rounded-full ${localCapabilities?.geminiConfigured ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+                  <span className={`w-2 h-2 rounded-full ${localCapabilities?.pythonAgentReady ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                 </div>
               </div>
 
               <div className="p-3 rounded-xl bg-[#0d1220] border border-slate-800 space-y-1">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">OpenAI GPT-4o</span>
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-100">
-                    {localCapabilities?.openaiConfigured ? 'Configured' : 'Not Set'}
+                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Active GGUF Model</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-100 truncate">
+                    {activeGguf?.filename || 'kommandara-memory-core.gguf'}
                   </span>
-                  <span className={`w-2 h-2 rounded-full ${localCapabilities?.openaiConfigured ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${activeGguf ? 'bg-emerald-400' : 'bg-slate-500'}`} />
                 </div>
               </div>
 
               <div className="p-3 rounded-xl bg-[#0d1220] border border-slate-800 space-y-1">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Stripe Payment Links</span>
+                <span className="text-[10px] text-slate-400 font-semibold uppercase block">SQLite Vector Memory</span>
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-100">
-                    {localCapabilities?.stripeConfigured ? 'Live API Ready' : 'Not Set'}
+                    {memoryStats?.semanticCount ?? 0} facts · {memoryStats?.episodicCount ?? 0} turns
                   </span>
-                  <span className={`w-2 h-2 rounded-full ${localCapabilities?.stripeConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
                 </div>
               </div>
 
               <div className="p-3 rounded-xl bg-[#0d1220] border border-slate-800 space-y-1">
-                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Resend Email & GitHub</span>
+                <span className="text-[10px] text-slate-400 font-semibold uppercase block">Stripe / Email / GitHub</span>
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-100">
-                    Email: {localCapabilities?.emailConfigured ? 'On' : 'Off'} · Git: {localCapabilities?.githubConfigured ? 'On' : 'Local'}
+                    Stripe: {localCapabilities?.stripeConfigured ? 'On' : 'Off'} · Git: {localCapabilities?.githubConfigured ? 'On' : 'Local'}
                   </span>
-                  <span className={`w-2 h-2 rounded-full ${localCapabilities?.emailConfigured || localCapabilities?.githubConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  <span className={`w-2 h-2 rounded-full ${localCapabilities?.stripeConfigured || localCapabilities?.githubConfigured ? 'bg-emerald-400' : 'bg-amber-400'}`} />
                 </div>
               </div>
             </div>
@@ -2405,19 +2894,19 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                   : 'bg-rose-500/10 border-rose-400/30 text-rose-200'
               }`}>
                 {localCapabilities.pingResult.ok
-                  ? `Live ping passed (${localCapabilities.pingResult.model}) in ${localCapabilities.pingResult.latencyMs}ms.`
-                  : `Live ping failed: ${localCapabilities.pingResult.error}`}
+                  ? `Local Python GGUF ping passed (${localCapabilities.pingResult.model}) in ${localCapabilities.pingResult.latencyMs}ms.`
+                  : `Local ping failed: ${localCapabilities.pingResult.error}`}
               </div>
             )}
 
             {/* Export & Persistence Summary */}
             <div className="p-4 rounded-xl bg-[#0d1220] border border-pink-500/20 space-y-2">
               <div className="font-bold text-slate-100 flex items-center justify-between">
-                <span>Server-Side Persistence & Archive Export</span>
+                <span>Local GGUF Models &amp; SQLite Persistence</span>
                 <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 text-[10px] font-semibold">Active</span>
               </div>
               <p className="text-slate-400 text-[11px] leading-relaxed">
-                Workspace state persists server-side in <code className="text-pink-200">data/workspace.json</code>. Configure secrets safely via server environment variables; default recipient: <strong>{exportEmail}</strong>.
+                Agent memory persists in <code className="text-pink-200">data/agent_memory.db</code>, GGUF binaries live in <code className="text-sky-200">models/</code>, and workspace snapshots persist in <code className="text-pink-200">data/workspace.json</code>.
               </p>
             </div>
 
@@ -2426,16 +2915,23 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
               <button
                 onClick={() => {
                   setIsSetupModalOpen(false);
-                  if (onSelectTab) {
-                    onSelectTab('settings');
-                  } else if (onOpenDashboard) {
-                    onOpenDashboard();
-                  }
+                  setActiveModule('brain');
                 }}
                 className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
               >
-                Open Integration Settings
+                Open GGUF &amp; Memory Vault
               </button>
+
+              {onTriggerHtmlExport && (
+                <button
+                  onClick={onTriggerHtmlExport}
+                  disabled={isTriggeringHtml}
+                  className="px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-sky-200 text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  {isTriggeringHtml ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileCode className="w-3.5 h-3.5" />}
+                  <span>Download Portable .HTML</span>
+                </button>
+              )}
 
               <button
                 onClick={() => handleRefreshServerStatus(true)}
@@ -2443,7 +2939,7 @@ export const CelesteWorkstation: React.FC<CelesteProps> = ({
                 className="px-4 py-2 rounded-xl bg-gradient-to-r from-pink-400 to-rose-400 hover:from-pink-300 hover:to-rose-300 text-slate-950 text-xs font-bold transition-all cursor-pointer shadow-md shadow-pink-500/20 flex items-center gap-1.5"
               >
                 {isTestingConnection && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>{isTestingConnection ? 'Pinging AI...' : 'Run Live AI Ping'}</span>
+                <span>{isTestingConnection ? 'Testing Python...' : 'Run Local Python Ping'}</span>
               </button>
             </div>
           </div>

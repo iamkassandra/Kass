@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000 -H 0.0.0.0",
-    "build": "NODE_ENV=production next build && cp -r .next/static .next/standalone/.next/static && ([ -d public ] && cp -r public .next/standalone/public || true)",
+    "build": "NODE_ENV=production next build && cp -r .next/static .next/standalone/.next/static && ([ -d public ] && cp -r public .next/standalone/public || true) && ([ -d python_agent ] && cp -r python_agent .next/standalone/python_agent || true) && ([ -d models ] && cp -r models .next/standalone/models || true)",
     "start": "next start",
     "lint": "npx tsc --noEmit && npx next lint",
     "format": "npx biome format --write"

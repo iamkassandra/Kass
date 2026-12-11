@@ -590,9 +590,9 @@ const initialHierarchyAgents: HierarchyAgent[] = [
     browserSessions: 5,
     performanceScore: 99,
     status: 'Active',
-    description: 'Mainstream model moat (GPT-4o, Claude 3.5, Grok-2, Gemini 2.0, DeepSeek) reviewing inbounds and routing to departments.',
+    description: 'Local Python GGUF multi-perspective council reviewing inbounds and routing to departments.',
     capabilities: [
-      { name: 'Multi-Model Consensus Chat', description: 'Synthesizes independent perspectives from top AI models into a unified protocol', confidence: 0.99 },
+      { name: 'Multi-Perspective Consensus Triage', description: 'Synthesizes Risk, Growth, Technical, Compliance & Memory views into a unified protocol', confidence: 0.99 },
       { name: 'Departmental Inbound Dispatch', description: 'Assigns requests to Marketing, Social, Sales, Lead Gen, Content, or Treasury', confidence: 0.98 }
     ]
   },
@@ -820,8 +820,8 @@ const initialTasks: OpsTask[] = [
     id: 'task-04',
     projectId: 'proj-01',
     projectName: 'Autonomous E-Commerce Profit Bot',
-    title: 'Zero-Telemetry Secrets Injection & API Key Hardening',
-    description: 'Isolate OpenAI GPT-4o keys, Stripe secrets, and database credentials into memory-only storage.',
+    title: 'Zero-Telemetry Local Vault & Credential Hardening',
+    description: 'Isolate Stripe secrets, GitHub tokens, and SQLite persistent memory inside server-only storage.',
     status: 'completed',
     priority: 'high',
     assignedAgent: 'Cypher',
@@ -861,7 +861,7 @@ const initialEvents: RealtimeEvent[] = [
     timestamp: '19:52:19',
     type: 'agent_task',
     source: 'Vulcan (Lead Developer)',
-    message: 'Synthesized Next.js API route /api/checkout with OpenAI GPT-4o code generator (Execution time: 1.14s)',
+    message: 'Synthesized Next.js API route /api/checkout with Python GGUF Agent & SQLite memory recall (Execution time: 0.14s)',
     status: 'success'
   },
   {
@@ -976,7 +976,7 @@ export default function DashboardPage() {
   const [coPartnerMessages, setCoPartnerMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string; time: string }>>([
     {
       role: 'assistant',
-      content: "Hey Kassandra! I'm Korban (קָרְבָּן), your digital self and autonomous co-partner. I have direct oversight of all empires, projects, and our specialized agent workforce running on OpenAI GPT-4o. What would you like us to build, deploy, or automate next?",
+      content: "Hey Kassandra! I'm Korban (קָרְבָּן), your digital self and autonomous co-partner. I run locally on our Python GGUF Agent with persistent SQLite vector memory across all empires, projects, and specialized squads. What would you like us to build, remember, or automate next?",
       time: '19:50'
     }
   ]);
@@ -1069,6 +1069,7 @@ export default function DashboardPage() {
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isTriggeringPush, setIsTriggeringPush] = useState(false);
   const [isTriggeringZip, setIsTriggeringZip] = useState(false);
+  const [isTriggeringHtml, setIsTriggeringHtml] = useState(false);
   const [isMintingStripeLink, setIsMintingStripeLink] = useState(false);
   const [copiedStripeUrl, setCopiedStripeUrl] = useState(false);
 
@@ -1272,7 +1273,7 @@ export default function DashboardPage() {
     setAgentChatMessages([
       {
         role: 'assistant',
-        content: `Greetings Kassandra. I am ${agent.name} (${agent.badgeTitle}), running live via ${capabilities?.activeModel || 'Gemini 4 Hydrogen / GPT-4o'}. Status: ${agent.status}. Ready for your directives.`,
+        content: `Greetings Kassandra. I am ${agent.name} (${agent.badgeTitle}), running locally via ${capabilities?.activeModel || 'Python GGUF Agent'} with persistent SQLite memory. Status: ${agent.status}. Ready for your directives.`,
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }
     ]);
@@ -1362,7 +1363,7 @@ export default function DashboardPage() {
       slaTargetPct: 92,
       description: newAgentDescription.trim() || `Custom autonomous agent specialized in ${newAgentBadge}.`,
       capabilities: [
-        { name: 'Autonomous Task Execution', description: 'Carries out specialized workflows via GPT-4o', confidence: 0.95 }
+        { name: 'Autonomous Task Execution', description: 'Carries out specialized workflows via Python GGUF Agent', confidence: 0.95 }
       ]
     };
 
@@ -1714,6 +1715,73 @@ export default function DashboardPage() {
       });
     } finally {
       setIsTriggeringZip(false);
+    }
+  };
+
+  // Real Standalone Downloadable Portable HTML File Export
+  const handleTriggerHtmlExport = async () => {
+    if (isTriggeringHtml) return;
+    setIsTriggeringHtml(true);
+    try {
+      const res = await authFetch('/api/ops/export-html', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          empires,
+          projects,
+          agents,
+          tasks,
+          notes: workstationNotes,
+          workstationTasks,
+          alerts,
+          settings
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setOpsBanner({
+          type: 'error',
+          message: errData?.error || `HTML export failed (${res.status}).`
+        });
+        return;
+      }
+
+      const blob = await res.blob();
+      const sizeKb = Math.max(1, Math.round(blob.size / 1024));
+      const filename = `kommandra-portal-${new Date().toISOString().slice(0, 10)}.html`;
+
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+
+      setOpsBanner({
+        type: 'success',
+        message: `Downloaded standalone portable HTML file "${filename}" (${sizeKb} KB). Open it in any browser to access or run KOMMANDRA.`
+      });
+      setEvents(prev => [
+        {
+          id: `evt-${Date.now()}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          type: 'zip_export',
+          source: 'Titan (Archive Exporter)',
+          message: `Exported standalone HTML portal "${filename}" (${sizeKb} KB)`,
+          status: 'success'
+        },
+        ...prev
+      ]);
+    } catch (err: any) {
+      setOpsBanner({
+        type: 'error',
+        message: err?.message || 'Portable HTML export failed.'
+      });
+    } finally {
+      setIsTriggeringHtml(false);
     }
   };
 
@@ -2164,9 +2232,11 @@ export default function DashboardPage() {
         onSelectTab={(tab) => setActiveTab(tab as any)}
         onTriggerPush={handleTriggerGitPush}
         onTriggerZip={handleTriggerZipExport}
+        onTriggerHtmlExport={handleTriggerHtmlExport}
         onOpenSpawnProject={() => setIsSpawnProjectOpen(true)}
         isTriggeringPush={isTriggeringPush}
         isTriggeringZip={isTriggeringZip}
+        isTriggeringHtml={isTriggeringHtml}
         capabilities={capabilities}
         persistedNotes={workstationNotes}
         onUpdateNotes={setWorkstationNotes}
@@ -2438,9 +2508,9 @@ export default function DashboardPage() {
                 {activeTab === 'scrap-miner' && 'Analyze chaotic backlogs and abandoned files to extract instant high-margin launch gems'}
                 {activeTab === 'profit-forecast' && 'Data-backed 33-day sales projections with 12-hour incremental velocity & passive profit index'}
                 {activeTab === 'outbound-hunters' && 'Autonomous speed sales cycle: Builder demos, lead discovery, objection counters & webmail closing'}
-                {activeTab === 'border-council' && 'Multi-model council (GPT-4o, Claude 3.5, Grok-2, Gemini 2.0, DeepSeek) triaging inbound requests'}
+                {activeTab === 'border-council' && 'Local Python GGUF multi-perspective council triaging inbound requests'}
                 {activeTab === 'browser-sessions' && 'Playwright & autonomous browser puppeteering'}
-                {activeTab === 'settings' && 'Unrestricted API keys, 10-min backups & zero telemetry'}
+                {activeTab === 'settings' && 'Local Python GGUF runtime, SQLite persistent memory & zero telemetry'}
               </p>
             </div>
 
@@ -2549,7 +2619,7 @@ export default function DashboardPage() {
                           · Active Executive
                         </span>
                         <span className="text-[11px] font-medium text-emerald-300">
-                          · GPT-4o & Gemini Online
+                          · Python GGUF + SQLite Memory Online
                         </span>
                       </div>
                       <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
@@ -2922,7 +2992,7 @@ export default function DashboardPage() {
                           type="button"
                           onClick={() => handleOpenAgentChat(agent)}
                           className="p-1.5 rounded-lg text-pink-300 hover:bg-pink-500/20 transition-colors cursor-pointer"
-                          title={`Chat with ${agent.name} via GPT-4o`}
+                          title={`Chat with ${agent.name} via Python GGUF Agent`}
                         >
                           <MessageSquare className="w-3.5 h-3.5" />
                         </button>
@@ -2951,7 +3021,7 @@ export default function DashboardPage() {
                             Korban (קָרְבָּן) — Digital Executive Co-Partner Command
                           </h2>
                           <span className="text-xs font-medium text-emerald-300">
-                            · GPT-4o Engine Active
+                            · Python GGUF + Persistent Memory Active
                           </span>
                         </div>
                         <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
@@ -3112,7 +3182,7 @@ export default function DashboardPage() {
                                   ) : (
                                     <>
                                       <Sparkles className="w-3.5 h-3.5 mr-1 text-pink-300" />
-                                      Run with GPT-4o
+                                      Run with Python GGUF
                                     </>
                                   )}
                                 </Button>
@@ -4431,12 +4501,12 @@ export default function DashboardPage() {
                     AI Border Moat & Multi-Model Council Gateway
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Mainstream model moat (GPT-4o, Claude 3.5, Grok-2, Gemini 2.0, DeepSeek) reviewing all inbound/outbound requests and dispatching to specialized departments.
+                    Local Python GGUF council evaluating Risk, Architecture, Revenue Velocity, Compliance &amp; SQLite Memory across inbound requests.
                   </p>
                 </div>
 
                 <div className="text-xs text-pink-200 font-medium">
-                  5-Model Moat Active
+                  5-Perspective Local Council Active
                 </div>
               </div>
 
@@ -4483,7 +4553,7 @@ export default function DashboardPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-pink-500/15">
                   <div className="text-[11px] text-slate-400">
-                    Deliberated by: GPT-4o · Claude 3.5 · Grok-2 · Gemini 2.0 · DeepSeek-R1
+                    Deliberated locally by: Architecture · Security · Velocity · Operations · Memory Recall
                   </div>
                   <Button
                     onClick={handleDeliberateCouncil}
@@ -4561,55 +4631,55 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {/* GPT-4o */}
+                      {/* Architecture & Core Lead */}
                       <Card className="rounded-2xl border border-pink-500/20 shadow-lg bg-[#111626]/85 backdrop-blur-md p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-slate-100">OpenAI GPT-4o</span>
-                          <span className="text-[10px] font-semibold text-emerald-300">Arch Lead</span>
+                          <span className="font-bold text-xs text-slate-100">Architecture Reviewer</span>
+                          <span className="text-[10px] font-semibold text-emerald-300">Systems &amp; Execution</span>
                         </div>
                         <p className="text-xs text-slate-300 leading-relaxed font-mono">
                           {councilResult.gpt4oPerspective}
                         </p>
                       </Card>
 
-                      {/* Claude 3.5 */}
+                      {/* Security & Compliance */}
                       <Card className="rounded-2xl border border-pink-500/20 shadow-lg bg-[#111626]/85 backdrop-blur-md p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-slate-100">Claude 3.5 Sonnet</span>
-                          <span className="text-[10px] font-semibold text-amber-300">Security & Logic</span>
+                          <span className="font-bold text-xs text-slate-100">Security &amp; Compliance</span>
+                          <span className="text-[10px] font-semibold text-amber-300">Guardrails &amp; Risk</span>
                         </div>
                         <p className="text-xs text-slate-300 leading-relaxed font-mono">
                           {councilResult.claudePerspective}
                         </p>
                       </Card>
 
-                      {/* Grok-2 */}
+                      {/* Revenue Velocity */}
                       <Card className="rounded-2xl border border-pink-500/20 shadow-lg bg-[#111626]/85 backdrop-blur-md p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-slate-100">Grok-2 / xAI</span>
-                          <span className="text-[10px] font-semibold text-sky-300">Real-time Edge</span>
+                          <span className="font-bold text-xs text-slate-100">Revenue Velocity</span>
+                          <span className="text-[10px] font-semibold text-sky-300">Closing Speed</span>
                         </div>
                         <p className="text-xs text-slate-300 leading-relaxed font-mono">
                           {councilResult.grokPerspective}
                         </p>
                       </Card>
 
-                      {/* Gemini 2.0 */}
+                      {/* Throughput & Scale */}
                       <Card className="rounded-2xl border border-pink-500/20 shadow-lg bg-[#111626]/85 backdrop-blur-md p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-slate-100">Gemini 2.0 Flash</span>
-                          <span className="text-[10px] font-semibold text-blue-300">High Throughput</span>
+                          <span className="font-bold text-xs text-slate-100">Operations Triage</span>
+                          <span className="text-[10px] font-semibold text-blue-300">Delivery Scope</span>
                         </div>
                         <p className="text-xs text-slate-300 leading-relaxed font-mono">
                           {councilResult.geminiPerspective}
                         </p>
                       </Card>
 
-                      {/* DeepSeek-R1 */}
+                      {/* Persistent Memory Analyst */}
                       <Card className="rounded-2xl border border-pink-500/20 shadow-lg bg-[#111626]/85 backdrop-blur-md p-4 space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-slate-100">DeepSeek-R1</span>
-                          <span className="text-[10px] font-semibold text-pink-300">$0-Spend Reasoning</span>
+                          <span className="font-bold text-xs text-slate-100">SQLite Memory Analyst</span>
+                          <span className="text-[10px] font-semibold text-pink-300">$0-Spend Recall</span>
                         </div>
                         <p className="text-xs text-slate-300 leading-relaxed font-mono">
                           {councilResult.deepseekPerspective}
@@ -4822,14 +4892,21 @@ export default function DashboardPage() {
                   <div className="space-y-2.5 text-xs">
                     {[
                       {
-                        label: 'Gemini 4 Hydrogen (GEMINI_API_KEY)',
-                        ok: capabilities?.geminiConfigured,
-                        desc: 'Primary AI brain + live Google Search grounding'
+                        label: `Custom Python Agent (Python ${capabilities?.pythonVersion || '3.11'})`,
+                        ok: capabilities?.pythonAgentReady ?? true,
+                        desc: 'Local subprocess agent runtime with zero third-party cloud LLM calls'
                       },
                       {
-                        label: 'OpenAI GPT-4o (OPENAI_API_KEY)',
-                        ok: capabilities?.openaiConfigured,
-                        desc: 'Optional secondary comparison & chat engine'
+                        label: `GGUF Model File (${capabilities?.activeGguf?.filename || 'kommandara-memory-core.gguf'})`,
+                        ok: Boolean(capabilities?.activeGguf),
+                        desc: capabilities?.activeGguf
+                          ? `GGUF v${capabilities.activeGguf.version} · arch=${capabilities.activeGguf.architecture || 'local'} · ${capabilities.activeGguf.tensorCount} tensors`
+                          : 'Place or upload .gguf files inside models/ or manage them in Celeste -> Brain'
+                      },
+                      {
+                        label: 'SQLite Persistent Memory (data/agent_memory.db)',
+                        ok: true,
+                        desc: `${capabilities?.memoryStats?.semanticCount ?? 0} semantic memories & ${capabilities?.memoryStats?.episodicCount ?? 0} episodic turns indexed`
                       },
                       {
                         label: 'Stripe Live Payments (STRIPE_SECRET_KEY)',
@@ -4857,7 +4934,7 @@ export default function DashboardPage() {
                             ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
                             : 'bg-slate-800 text-slate-300 border border-slate-700'
                         }`}>
-                          {item.ok ? 'Configured' : 'Not Set'}
+                          {item.ok ? 'Active' : 'Not Set'}
                         </span>
                       </div>
                     ))}
@@ -4909,7 +4986,7 @@ export default function DashboardPage() {
                       {isSavingSettings ? 'Saving Preferences...' : 'Save Workspace Preferences'}
                     </Button>
 
-                    <div className="flex items-center gap-3 pt-1">
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
                       <Button
                         onClick={handleTriggerGitPush}
                         disabled={isTriggeringPush}
@@ -4928,6 +5005,20 @@ export default function DashboardPage() {
                       >
                         <Download className="w-3.5 h-3.5 mr-1.5 text-pink-300" />
                         Download .ZIP Archive
+                      </Button>
+
+                      <Button
+                        onClick={handleTriggerHtmlExport}
+                        disabled={isTriggeringHtml}
+                        variant="outline"
+                        className="w-full text-xs h-9 rounded-xl border-sky-400/30 bg-[#0a0d16]/80 hover:bg-sky-500/15 text-sky-200 whitespace-nowrap cursor-pointer"
+                      >
+                        {isTriggeringHtml ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin text-sky-300" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5 mr-1.5 text-sky-300" />
+                        )}
+                        Download Portable Access File (.HTML)
                       </Button>
                     </div>
                   </div>
@@ -4953,7 +5044,7 @@ export default function DashboardPage() {
                     Korban (קָרְבָּן) (Digital Co-Partner)
                   </DialogTitle>
                   <p className="text-[11px] text-pink-200/80">
-                    Direct Digital Me & Executive Co-Partner · OpenAI GPT-4o
+                    Direct Digital Me &amp; Executive Co-Partner · Python GGUF + SQLite Memory
                   </p>
                 </div>
               </div>
@@ -5060,7 +5151,7 @@ export default function DashboardPage() {
                         {chatAgent.name} ({chatAgent.badgeTitle})
                       </DialogTitle>
                       <p className="text-[11px] text-slate-400">
-                        Specialized Autonomous Agent · GPT-4o
+                        Specialized Autonomous Agent · Python GGUF + SQLite Memory
                       </p>
                     </div>
                   </div>
@@ -5215,7 +5306,7 @@ export default function DashboardPage() {
                           </span>
                         </div>
                         <p className="text-xs text-slate-400 mt-0.5">
-                          ID: <span className="font-mono text-pink-200">{inspectAgent.id}</span> · Engine: <span className="font-semibold text-slate-200">OpenAI GPT-4o & Gemini Multimodal</span>
+                          ID: <span className="font-mono text-pink-200">{inspectAgent.id}</span> · Engine: <span className="font-semibold text-slate-200">Local Python GGUF &amp; SQLite Vector Memory</span>
                         </p>
                       </div>
                     </div>
@@ -5557,7 +5648,7 @@ export default function DashboardPage() {
               Add Autonomous Agent to Hierarchy
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-400">
-              Configure a new specialized agent persona operating on OpenAI GPT-4o.
+              Configure a new specialized agent persona running locally on the Python GGUF &amp; SQLite Memory engine.
             </DialogDescription>
           </DialogHeader>
 
@@ -5714,7 +5805,7 @@ export default function DashboardPage() {
               Launch Project from Sovereign Template
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-400">
-              Deploys a containerized project with 10-minute GitHub push cycles, email backup daemon, and automated GPT-4o task breakdown.
+              Deploys a containerized project with 10-minute GitHub push cycles, email backup daemon, and automated Python GGUF task breakdown.
             </DialogDescription>
           </DialogHeader>
 
@@ -5807,7 +5898,7 @@ export default function DashboardPage() {
                 {isSpawningProjectWithAI ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                    Synthesizing with GPT-4o...
+                    Synthesizing with Python GGUF...
                   </>
                 ) : (
                   <>
@@ -5834,7 +5925,7 @@ export default function DashboardPage() {
                       {executionResult.task.title}
                     </DialogTitle>
                     <p className="text-xs text-slate-300 mt-0.5">
-                      Executed by <strong className="text-pink-200">{executionResult.task.assignedAgent}</strong> via OpenAI GPT-4o
+                      Executed by <strong className="text-pink-200">{executionResult.task.assignedAgent}</strong> via Local Python GGUF Agent
                     </p>
                   </div>
                   <span className="text-emerald-300 text-xs font-semibold">

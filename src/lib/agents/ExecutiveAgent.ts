@@ -1,6 +1,6 @@
 import { BaseAgent } from './BaseAgent';
 import { Task, AgentAction, BusinessModel, BusinessProject, Milestone, Risk } from '@/types/agents';
-import { openAIService, OPENAI_MODEL } from '@/lib/services/OpenAIService';
+import { openAIService } from '@/lib/services/OpenAIService';
 
 export class ExecutiveAgent extends BaseAgent {
   constructor() {

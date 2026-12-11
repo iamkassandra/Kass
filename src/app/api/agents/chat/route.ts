@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { withAuth, AuthenticatedRequest } from '@/middleware/auth';
-import { openAIService } from '@/lib/services/OpenAIService';
+import { pythonAgentService } from '@/lib/services/PythonAgentService';
 import { AgentRole } from '@/types/agents';
 
 export const POST = withAuth(async (req: AuthenticatedRequest) => {
@@ -15,7 +15,8 @@ export const POST = withAuth(async (req: AuthenticatedRequest) => {
     const context = typeof body?.context === 'string' ? body.context : undefined;
     const preferredModel =
       typeof body?.preferredModel === 'string' ? body.preferredModel : undefined;
-    const useWebSearch = Boolean(body?.useWebSearch);
+    const useMemoryRecall = body?.useMemoryRecall !== false;
+    const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : 'workstation';
 
     if (!message) {
       return NextResponse.json(
@@ -24,22 +25,25 @@ export const POST = withAuth(async (req: AuthenticatedRequest) => {
       );
     }
 
-    const result = await openAIService.chatWithAgent({
+    const result = await pythonAgentService.chatWithAgent({
       agentRole,
       agentName,
       message,
       conversationHistory,
       context,
       preferredModel,
-      useWebSearch,
+      useMemoryRecall,
+      sessionId,
     });
 
     return NextResponse.json({
       success: true,
       model: result.model,
+      runtimeMode: result.runtimeMode,
       reply: result.text,
       text: result.text,
-      groundingSources: result.groundingSources,
+      recalledMemories: result.recalledMemories || [],
+      memoryStats: result.memoryStats,
       agent: {
         name: agentName,
         role: agentRole,
@@ -53,7 +57,7 @@ export const POST = withAuth(async (req: AuthenticatedRequest) => {
       {
         success: false,
         code: error?.code || 'CHAT_ERROR',
-        error: error?.message || 'AI chat generation failed.',
+        error: error?.message || 'Python agent chat failed.',
       },
       { status }
     );

@@ -1,5 +1,5 @@
 import { Agent, Task, AgentAction, MemoryEntry, CommunicationMessage, AgentRole, AgentCapability } from '@/types/agents';
-import { openAIService, OPENAI_MODEL } from '@/lib/services/OpenAIService';
+import { openAIService } from '@/lib/services/OpenAIService';
 
 export abstract class BaseAgent {
   protected id: string;
@@ -208,8 +208,8 @@ export abstract class BaseAgent {
       });
       return res.text;
     } catch (error) {
-      console.error(`[${this.name}] GPT-4o response generation failed:`, error);
-      return `[GPT-4o] ${this.name} processed: "${question}".`;
+      console.error(`[${this.name}] Python GGUF Agent response generation failed:`, error);
+      return `[Python GGUF Agent] ${this.name} processed: "${question}".`;
     }
   }
 

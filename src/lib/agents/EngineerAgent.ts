@@ -1,6 +1,6 @@
 import { BaseAgent } from './BaseAgent';
 import { Task, AgentAction, TechStack } from '@/types/agents';
-import { openAIService, OPENAI_MODEL } from '@/lib/services/OpenAIService';
+
 
 export class EngineerAgent extends BaseAgent {
   private techStack: TechStack;
